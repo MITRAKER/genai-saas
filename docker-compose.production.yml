@@ -1,0 +1,101 @@
+# Apply on top of docker-compose.yml.
+x-log-policy: &log-policy
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-app-defaults: &app-defaults
+  user: "10001:10001"
+  init: true
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777"]
+  pids_limit: 128
+  logging: *log-policy
+
+services:
+  gateway:
+    <<: *app-defaults
+    image: ${GENAI_GATEWAY_IMAGE:-genai-saas/gateway:local}
+    networks: [default, cache]
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?Set a production JWT_SECRET}
+      GATEWAY_DOCS_ENABLED: "false"
+      GATEWAY_ALLOWED_HOSTS: ${GATEWAY_ALLOWED_HOSTS:?Set the public hostname and localhost healthcheck hosts}
+      FORWARDED_ALLOW_IPS: ""
+    cpus: 0.5
+    mem_limit: 256m
+
+  core:
+    <<: *app-defaults
+    image: ${GENAI_CORE_IMAGE:-genai-saas/core:local}
+    networks: [default, database]
+    cpus: 0.5
+    mem_limit: 256m
+
+  agent:
+    <<: *app-defaults
+    image: ${GENAI_AGENT_IMAGE:-genai-saas/agent:local}
+    environment:
+      LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
+    cpus: 1.0
+    mem_limit: 512m
+
+  github:
+    <<: *app-defaults
+    image: ${GENAI_GITHUB_IMAGE:-genai-saas/github:local}
+    networks: [default, database]
+    environment:
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:?Set the GitHub App webhook secret}
+      GITHUB_ALLOWED_ACCOUNTS: ${GITHUB_ALLOWED_ACCOUNTS:?Set the approved GitHub account names}
+    cpus: 0.5
+    mem_limit: 256m
+
+  github-worker:
+    <<: *app-defaults
+    image: ${GENAI_GITHUB_IMAGE:-genai-saas/github:local}
+    networks: [default, database]
+    environment:
+      GITHUB_APP_ID: ${GITHUB_APP_ID:?Set the GitHub App ID}
+      GITHUB_PRIVATE_KEY_PATH: /run/secrets/github-app.pem
+    volumes:
+      - type: bind
+        source: ${GITHUB_SECRETS_DIRECTORY:-./secrets/github-app}
+        target: /run/secrets
+        read_only: true
+        bind:
+          create_host_path: false
+    cpus: 1.0
+    mem_limit: 512m
+
+  postgres:
+    networks: [database]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Set the PostgreSQL user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a URL-safe PostgreSQL password}
+      POSTGRES_DB: ${POSTGRES_DB:?Set the PostgreSQL database}
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    cpus: 1.0
+    mem_limit: 1g
+    pids_limit: 256
+    logging: *log-policy
+
+  redis:
+    networks: [cache]
+    command: [redis-server, --save, "", --appendonly, "no", --maxmemory, 64mb, --maxmemory-policy, noeviction]
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    cpus: 0.25
+    mem_limit: 128m
+    pids_limit: 64
+    logging: *log-policy
+
+networks:
+  database:
+    internal: true
+  cache:
+    internal: true

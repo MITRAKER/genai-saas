@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Review workspace · AI Code Reviewer</title>
+  <link rel="stylesheet" href="/assets/dashboard.css">
+  <script src="/assets/dashboard.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to workspace</a>
+  <aside class="rail">
+    <a class="brand" href="/">
+      <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
+        <rect width="34" height="34" rx="9" fill="currentColor"/>
+        <path d="m12 11-5 6 5 6m10-12 5 6-5 6m-3-13-4 14" fill="none"
+          stroke="white" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span>AI Code Reviewer</span>
+    </a>
+    <nav class="rail-nav" aria-label="Workspace">
+      <a href="#review-workspace" aria-current="page">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5zM5 10h14m-7 0v9"/></svg>
+        Review workspace
+      </a>
+      <a href="#account" id="plan-link" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v10H4zM4 11h16m-12 3h3"/></svg>
+        Plan and billing
+      </a>
+    </nav>
+  </aside>
+
+  <main id="main-content" class="main" tabindex="-1">
+    <div class="topbar">
+      <div class="session-controls">
+        <span id="session-plan" class="plan-label" hidden></span>
+        <span id="session-email" class="session-email" hidden></span>
+        <button class="button button-outline" type="button" id="sign-in">Sign in</button>
+        <button class="button button-outline" type="button" id="sign-out" hidden>Sign out</button>
+      </div>
+    </div>
+
+    <div class="main-content">
+      <header id="review-workspace" class="workspace-heading">
+        <h1>Review a change</h1>
+        <p>Paste a Git diff and follow the review as it streams.</p>
+      </header>
+
+      <div class="review-grid">
+        <form id="review-form" class="panel review-form" aria-labelledby="diff-title">
+          <header class="panel-heading">
+            <div>
+              <h2 id="diff-title"><label for="diff">Patch to review</label></h2>
+              <p id="diff-hint">Paste the output of <code>git diff</code>.</p>
+            </div>
+            <button class="button button-outline button-small" type="button" id="sample">Load sample</button>
+          </header>
+          <div class="form-body">
+            <textarea id="diff" name="diff" class="editor" rows="10" required
+              spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="diff-hint"
+              placeholder="diff --git a/path.py b/path.py"></textarea>
+            <div class="field">
+              <label for="notes">Review focus <span class="optional">Optional</span></label>
+              <textarea id="notes" name="notes" rows="2" maxlength="2000" autocomplete="off"
+                placeholder="e.g. Check for changes to the rounding behavior"></textarea>
+            </div>
+          </div>
+          <footer class="panel-footer form-actions">
+            <button class="button button-primary" type="submit" id="run-review" formnovalidate>Sign in to review</button>
+            <button class="button button-outline" type="button" id="stop-review" hidden>Stop review</button>
+          </footer>
+        </form>
+
+        <section class="panel result-panel" aria-labelledby="result-title">
+          <header class="panel-heading">
+            <div>
+              <h2 id="result-title">Review</h2>
+              <p id="review-status" class="review-status" role="status" data-state="idle">Ready for a patch</p>
+            </div>
+          </header>
+          <div id="review-empty" class="review-empty">
+            <svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true">
+              <rect x="0.5" y="0.5" width="43" height="43" rx="11"/>
+              <path d="M15 13h10l4 4v14H15zM25 13v5h4m-11 4h8m-8 4h6"/>
+            </svg>
+            <p>Your review will appear here.</p>
+          </div>
+          <div id="review-output" class="review-output" tabindex="0" aria-label="Review output" hidden></div>
+          <footer id="review-meta" class="panel-footer review-meta" hidden></footer>
+        </section>
+      </div>
+
+      <section id="account" class="panel account-panel" aria-labelledby="account-title" hidden>
+        <div>
+          <h2 id="account-title">Plan and billing</h2>
+          <p id="billing-status" role="status"></p>
+        </div>
+        <div class="billing-actions">
+          <button class="button button-outline" type="button" id="upgrade" hidden>Upgrade to Pro</button>
+          <button class="button button-outline" type="button" id="manage-plan" hidden>Manage subscription</button>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="auth-dialog" aria-labelledby="auth-title">
+    <header class="auth-heading">
+      <div>
+        <h2 id="auth-title">Sign in</h2>
+        <p>Reloading this tab ends your session.</p>
+      </div>
+      <button type="button" class="button button-outline button-small" id="close-auth">Close</button>
+    </header>
+    <form id="auth-form">
+      <div class="field">
+        <label for="email">Email</label>
+        <input type="email" id="email" name="email" maxlength="320" autocomplete="username" required>
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input type="password" id="password" name="password" minlength="8" maxlength="72"
+          autocomplete="current-password" required>
+      </div>
+      <p id="auth-status" class="form-message" role="status" hidden></p>
+      <div class="auth-actions">
+        <button class="button button-primary" id="auth-submit" type="submit">Sign in</button>
+        <button class="button button-text" id="auth-mode" type="button">Create an account</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

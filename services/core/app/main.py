@@ -1,4 +1,4 @@
-"""Core API: owns users and (later) projects, reviews and settings.
+"""Core API: owns users and their billing entitlements.
 
 It trusts the X-User-Id header because only the gateway can reach it
 (it is not exposed outside the Docker network).
@@ -13,9 +13,10 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from .billing import router as billing_router
 from .db import Base, engine, get_db
 from .models import User
-from .schemas import Credentials, Token, UserOut
+from .schemas import Credentials, Entitlement, Token, UserOut, plan_for
 from .security import create_access_token, hash_password, verify_password
 
 DbSession = Annotated[Session, Depends(get_db)]
@@ -29,6 +30,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="Core API", lifespan=lifespan)
+app.include_router(billing_router)
 
 
 @app.get("/health")
@@ -65,3 +67,11 @@ def me(x_user_id: Annotated[int, Header()], db: DbSession) -> UserOut:
     if user is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
     return UserOut.model_validate(user)
+
+
+@app.get("/users/entitlement")
+def entitlement(x_user_id: Annotated[int, Header(gt=0)], db: DbSession) -> Entitlement:
+    user = db.get(User, x_user_id)
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    return Entitlement(plan=plan_for(user.plan))

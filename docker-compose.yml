@@ -8,12 +8,14 @@
 services:
   gateway:
     build: ./services/gateway
-    ports: ["8000:8000"]
+    ports: ["127.0.0.1:${GATEWAY_PORT:-8000}:8000"]
     environment:
       JWT_SECRET: ${JWT_SECRET:-}
       RATE_LIMIT_FREE: ${RATE_LIMIT_FREE:-30}
       RATE_LIMIT_PRO: ${RATE_LIMIT_PRO:-300}
       MAX_BODY_BYTES: ${MAX_BODY_BYTES:-1048576}
+      GATEWAY_DOCS_ENABLED: ${GATEWAY_DOCS_ENABLED:-true}
+      GATEWAY_ALLOWED_HOSTS: ${GATEWAY_ALLOWED_HOSTS:-}
       CORE_URL: http://core:8001
       AGENT_URL: http://agent:8002
       GITHUB_URL: http://github:8003
@@ -34,7 +36,11 @@ services:
     environment:
       JWT_SECRET: ${JWT_SECRET:-}
       JWT_TTL_MINUTES: ${JWT_TTL_MINUTES:-60}
-      DATABASE_URL: postgresql+psycopg2://app:app@postgres:5432/app
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-app}@postgres:5432/${POSTGRES_DB:-app}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_PRO_PRICE_ID: ${STRIPE_PRO_PRICE_ID:-}
+      BILLING_RETURN_URL: ${BILLING_RETURN_URL:-}
     depends_on:
       postgres: { condition: service_healthy }
     healthcheck:
@@ -48,6 +54,9 @@ services:
       LLM_PROVIDER: ${LLM_PROVIDER:-fake}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5-5}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      GEMINI_MAX_OUTPUT_TOKENS: ${GEMINI_MAX_OUTPUT_TOKENS:-8192}
       REVIEW_EFFORT: ${REVIEW_EFFORT:-high}
       REVIEW_TIMEOUT_SECONDS: ${REVIEW_TIMEOUT_SECONDS:-600}
     healthcheck:
@@ -60,7 +69,7 @@ services:
   github:
     build: ./services/github
     environment:
-      DATABASE_URL: postgresql+psycopg://app:app@postgres:5432/app
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-app}@postgres:5432/${POSTGRES_DB:-app}
       GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
       GITHUB_ALLOWED_ACCOUNTS: ${GITHUB_ALLOWED_ACCOUNTS:-}
     depends_on:
@@ -74,7 +83,7 @@ services:
     build: ./services/github
     command: ["python", "-m", "app.worker"]
     environment:
-      DATABASE_URL: postgresql+psycopg://app:app@postgres:5432/app
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-app}@postgres:5432/${POSTGRES_DB:-app}
       AGENT_URL: http://agent:8002
       GITHUB_API_URL: ${GITHUB_API_URL:-https://api.github.com}
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
@@ -99,12 +108,12 @@ services:
     # Postgres with the pgvector extension, which stores the code embeddings.
     image: pgvector/pgvector:0.8.7-pg16
     environment:
-      POSTGRES_USER: app
-      POSTGRES_PASSWORD: app
-      POSTGRES_DB: app
+      POSTGRES_USER: ${POSTGRES_USER:-app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-app}
+      POSTGRES_DB: ${POSTGRES_DB:-app}
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U app"]
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
       retries: 10
 

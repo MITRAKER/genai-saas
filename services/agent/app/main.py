@@ -12,10 +12,12 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Final
 
 import anthropic
+import httpx2
 from fastapi import FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 
 from .config import settings
+from .gemini import GEMINI_ORIGIN, GeminiProvider
 from .llm import AnthropicProvider, FakeProvider, ReviewProvider
 from .schemas import ReviewRequest
 from .sse import format_sse, with_keepalive
@@ -35,6 +37,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.provider = FakeProvider(delay=settings.fake_delay_seconds)
         logger.info("LLM provider: fake")
         yield
+        return
+    if settings.llm_provider == "gemini":
+        async with httpx2.AsyncClient(
+            base_url=GEMINI_ORIGIN,
+            headers={"x-goog-api-key": settings.gemini_api_key.get_secret_value()},
+            timeout=httpx2.Timeout(120.0, connect=5.0),
+            trust_env=False,
+        ) as client:
+            app.state.provider = GeminiProvider(
+                client, settings.gemini_model, settings.gemini_max_output_tokens
+            )
+            logger.info("LLM provider: gemini, model %s", settings.gemini_model)
+            yield
         return
     # Reads ANTHROPIC_API_KEY from the environment; never hard-code keys.
     # The SDK retries 429/5xx/connection errors with backoff (max_retries).
@@ -102,7 +117,7 @@ async def stream_review(
     async def events() -> AsyncIterator[str]:
         async for event in provider.stream_review(body.diff, body.notes, body.context):
             if event.type == "done":
-                # Milestone 4 turns this log line into usage-based billing.
+                # Token usage is diagnostic. Stripe charges a recurring subscription.
                 logger.info("review done %s usage=%s", payer, event.data["usage"])
             yield format_sse(event.type, event.data)
 

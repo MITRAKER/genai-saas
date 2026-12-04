@@ -1,38 +1,11 @@
 import jwt
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
 
 from app import db as db_module
-from app import main
 from app.config import settings
-from app.db import Base, get_db
+from app.db import get_db
 from app.security import hash_password, verify_password
-
-# In-memory SQLite keeps unit tests fast; CI also runs against real Postgres.
-engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-TestingSession = sessionmaker(bind=engine)
-
-
-@pytest.fixture
-def client(monkeypatch):
-    Base.metadata.drop_all(engine)
-    monkeypatch.setattr(main, "engine", engine)
-
-    def override():
-        session = TestingSession()
-        try:
-            yield session
-        finally:
-            session.close()
-
-    main.app.dependency_overrides[get_db] = override
-    with TestClient(main.app) as c:
-        yield c
-    main.app.dependency_overrides.clear()
-
 
 CREDS = {"email": "Dev@Example.com", "password": "s3cret-pass"}
 
@@ -106,7 +79,7 @@ def test_password_hashing():
         hash_password("x" * 73)
 
 
-def test_get_db_closes_the_session(monkeypatch):
+def test_get_db_closes_the_session(monkeypatch, core_engine):
     closed = []
 
     class Recorder(Session):
@@ -114,7 +87,7 @@ def test_get_db_closes_the_session(monkeypatch):
             closed.append(True)
             super().close()
 
-    monkeypatch.setattr(db_module, "SessionLocal", sessionmaker(bind=engine, class_=Recorder))
+    monkeypatch.setattr(db_module, "SessionLocal", sessionmaker(bind=core_engine, class_=Recorder))
     sessions = get_db()
     assert isinstance(next(sessions), Recorder)
     sessions.close()

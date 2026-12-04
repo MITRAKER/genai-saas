@@ -160,8 +160,8 @@ doesn't know which one it has. That gives us:
 - one file to change if we ever switch models or providers.
 
 **Why `done` carries token usage.** Every review costs money in input and
-output tokens. We log usage per user now; milestone 4 turns that into
-billing and plan limits.
+output tokens. The result gives the caller and service a cost signal. The
+current billing model charges a recurring Pro subscription through Stripe.
 
 ### Key concepts
 
@@ -761,4 +761,18 @@ diff itself is in the prompt anyway.
 
 ---
 
-*Next lesson (6): billing with Stripe, plan limits and paying by usage.*
+## Lesson 6: subscriptions and a browser dashboard
+
+The gateway hosts a dashboard that signs in, streams review events, and
+offers billing actions for the signed-in account. The JWT proves who sent a
+request. Core owns that account's current plan, so a subscription change
+changes the rate limit even if the same JWT is still in use.
+
+Stripe Checkout and the customer portal handle the payment forms. The
+browser return is a navigation step. The core service verifies Stripe's
+signed events and reconciles the customer to Stripe's current subscription
+state before changing the account plan. The dashboard reads the resulting
+plan from `/api/billing/status`.
+
+The [deployment guide](docs/deployment.md) explains the private service
+networks, loopback gateway, HTTPS reverse proxy, configuration, and backups.

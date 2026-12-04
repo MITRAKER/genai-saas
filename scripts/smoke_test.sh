@@ -20,6 +20,14 @@ echo "signed up $EMAIL"
 curl -sf "$BASE/api/users/me" -H "Authorization: Bearer $TOKEN"
 echo
 
+curl -sf "$BASE/" | grep -F 'AI Code Reviewer' > /dev/null
+curl -sf "$BASE/assets/dashboard.js" -o /dev/null
+echo "dashboard and JavaScript served by the gateway OK"
+
+curl -sf "$BASE/api/billing/status" -H "Authorization: Bearer $TOKEN" |
+  python3 -c 'import sys, json; assert json.load(sys.stdin)["plan"] == "free"'
+echo "new account starts on the Free plan OK"
+
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/users/me" || true)
 if [ "$code" != 401 ]; then
   fail "a request without a token should get 401, got $code"

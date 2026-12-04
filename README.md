@@ -13,11 +13,10 @@
 A SaaS product that reviews GitHub pull requests with an AI agent and posts
 comments back on the PR. Built as a production-style, multi-service system.
 
-> Status: **Milestone 3 of 5**: accounts, API gateway, streaming AI reviews,
-> professional quality gates (CI/CD, security scanning, NASA/JPL coding
-> rules), and now a GitHub App that reviews pull requests, with related code
-> found through embeddings in pgvector. See [LEARNING.md](LEARNING.md) for a
-> step-by-step explanation of how it is built.
+The browser dashboard runs at the gateway. It streams reviews, shows the
+account's Free or Pro plan, and opens Stripe Checkout or the customer portal
+when configured. The GitHub App retrieves related code with pgvector and
+posts review comments. [Implementation notes](LEARNING.md) · [Deployment](docs/deployment.md)
 
 ## Architecture
 
@@ -25,10 +24,11 @@ comments back on the PR. Built as a production-style, multi-service system.
 flowchart LR
     U[Browser / CLI] -->|HTTPS + JWT| G[API Gateway<br/>auth · routing · rate limits]
     H[GitHub] -->|signed webhooks| G
-    G --> C[Core API<br/>users · projects]
+    G --> C[Core API<br/>users · billing · entitlements]
     G -->|SSE stream| A[AI Agent Service<br/>Claude · streaming reviews]
     G --> W[GitHub service<br/>checks webhooks · queues jobs]
-    G -.milestone 4.-> B[Billing Service<br/>Stripe]
+    C -->|Checkout · customer portal| B[Stripe]
+    B -->|signed webhooks| G
     G --- R[(Redis<br/>rate limits · cache)]
     C --- P[(Postgres + pgvector<br/>users · review jobs · code embeddings)]
     W --- P
@@ -59,6 +59,28 @@ Out of the box `LLM_PROVIDER=fake` returns a canned review, so everything runs
 without an API key. For real reviews from Claude, set `LLM_PROVIDER=anthropic`
 and `ANTHROPIC_API_KEY` in `.env`, then `docker compose up -d agent`.
 
+### Review with Gemini
+
+Create a key in [Google AI Studio](https://aistudio.google.com/apikey), then add
+these settings to the ignored `.env` file in the project root:
+
+```dotenv
+LLM_PROVIDER=gemini
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-3.5-flash-lite
+```
+
+Paste the key after `GEMINI_API_KEY=` and run `docker compose up -d --build`.
+The API key stays in the agent service. Browser reviews and GitHub worker
+reviews use the same provider. `GEMINI_MAX_OUTPUT_TOKENS` defaults to `8192`.
+The fake GitHub demo always uses the offline reviewer and local embeddings.
+Check Google's [pricing and data terms](https://ai.google.dev/gemini-api/docs/pricing)
+before sending private code.
+
+Open [the local dashboard](http://localhost:8000), create an account, and load
+the sample diff or paste your own. The dashboard streams the review and
+displays the account's plan. `GATEWAY_PORT` selects a different local port.
+
 To see the GitHub integration work without a GitHub account, stop the stack
 (`make down`) and run the demo. It starts its own copy of the stack with a
 fake GitHub, opens a pull request there, and prints the review the worker
@@ -76,6 +98,25 @@ make demo-down
 | GET | `/api/users/me` | Bearer | Current user |
 | POST | `/api/reviews/stream` | Bearer | Body `{"diff": "...", "notes": "..."}`; streams the review as Server-Sent Events (`thinking`, `text`, `done`, `error`) |
 | POST | `/api/github/webhooks` | GitHub's signature | GitHub's webhooks: a pull request opened or updated queues a review |
+| GET | `/api/billing/status` | Bearer | Current plan and available billing actions |
+| POST | `/api/billing/checkout` | Bearer | Open Stripe Checkout for the configured Pro subscription |
+| POST | `/api/billing/portal` | Bearer | Open the Stripe customer portal |
+| POST | `/api/billing/webhook` | Stripe's signature | Apply the current Stripe subscription state to the account |
+
+## Billing and limits
+
+Billing is disabled until `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`,
+`STRIPE_PRO_PRICE_ID`, and `BILLING_RETURN_URL` are configured together. Use
+test-mode credentials and a recurring price for local testing. Configure
+the Stripe customer portal and send the signed events listed in the
+[deployment guide](docs/deployment.md) to `/api/billing/webhook`. The return
+page displays the plan confirmed by the server after the webhook is processed.
+
+The gateway reads the current account plan for protected requests. Free and
+Pro default to 30 and 300 requests per minute respectively. You can override
+them with `RATE_LIMIT_FREE` and `RATE_LIMIT_PRO`. The GitHub worker keeps its
+own per-installation review cap. Stripe bills a fixed recurring price, and
+the review stream reports token usage for diagnostics.
 
 ## Review pull requests on GitHub
 
@@ -149,8 +190,9 @@ a release from [CHANGELOG.md](CHANGELOG.md).
 1. ✅ Accounts, API gateway, Postgres, Redis rate limiting, CI
 2. ✅ AI agent service: streaming code reviews from Claude
 3. ✅ GitHub integration: review PRs and post comments; code embeddings in pgvector
-4. Billing with Stripe, plan limits
-5. Web dashboard, security hardening, cloud deployment
+4. ✅ Stripe subscriptions, customer portal, and enforced Free and Pro limits
+5. Web dashboard and hardened Compose configuration are implemented. Follow
+   the [deployment guide](docs/deployment.md) to provision a public host.
 
 ## License
 
