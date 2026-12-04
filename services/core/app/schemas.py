@@ -1,6 +1,14 @@
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from .security import BCRYPT_MAX_BYTES
+
+type Plan = Literal["free", "pro"]
+
+
+def plan_for(plan: str) -> Plan:
+    return "pro" if plan == "pro" else "free"
 
 
 class Credentials(BaseModel):
@@ -27,3 +35,7 @@ class UserOut(BaseModel):
     id: int
     email: EmailStr
     plan: str
+
+
+class Entitlement(BaseModel):
+    plan: Plan

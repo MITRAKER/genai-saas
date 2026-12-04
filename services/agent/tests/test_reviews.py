@@ -13,7 +13,7 @@ from anthropic.types.beta import (
     BetaThinkingDelta,
 )
 from fastapi.testclient import TestClient
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from app import main
 from app.config import Settings
@@ -96,6 +96,52 @@ def test_anthropic_provider_is_used_when_configured(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     with TestClient(main.app):
         assert isinstance(main.app.state.provider, AnthropicProvider)
+
+
+def test_gemini_is_used_when_configured(monkeypatch):
+    fake_key = "synthetic-key"
+    client_factory = httpx2.AsyncClient
+    requests = []
+
+    def reply(request):
+        requests.append(request)
+        chunk = {
+            "candidates": [
+                {"content": {"parts": [{"text": "Review text"}]}, "finishReason": "STOP"}
+            ],
+            "usageMetadata": {"promptTokenCount": 11, "candidatesTokenCount": 5},
+        }
+        return httpx2.Response(
+            200,
+            text=f"data: {json.dumps(chunk)}\n\n",
+            headers={"Content-Type": "text/event-stream"},
+        )
+
+    def connect(**kwargs):
+        return client_factory(**kwargs, transport=httpx2.MockTransport(reply))
+
+    monkeypatch.setattr(main.settings, "llm_provider", "gemini")
+    monkeypatch.setattr(main.settings, "gemini_api_key", SecretStr(fake_key))
+    monkeypatch.setattr(main.httpx2, "AsyncClient", connect)
+    with TestClient(main.app) as client:
+        response = client.post("/reviews/stream", json={"diff": DIFF}, headers={"X-User-Id": "42"})
+    assert response.status_code == 200
+    events = parse_sse(response.text)
+    assert ("text", {"text": "Review text"}) in events
+    assert events[-1][0] == "done"
+    assert events[-1][1]["usage"] == {"input_tokens": 11, "output_tokens": 5}
+    assert len(requests) == 1
+    assert requests[0].url.host == "generativelanguage.googleapis.com"
+    assert requests[0].headers["x-goog-api-key"] == fake_key
+    assert fake_key not in str(requests[0].url) + response.text
+
+
+@pytest.mark.parametrize("key", ["", "invalid key", "invalid\nkey"])
+def test_gemini_settings_require_key_and_hide_it(key):
+    with pytest.raises(ValidationError, match="Set GEMINI_API_KEY") as exc:
+        Settings(llm_provider="gemini", gemini_api_key=SecretStr(key))
+    if key:
+        assert key not in str(exc.value)
 
 
 @pytest.mark.parametrize(

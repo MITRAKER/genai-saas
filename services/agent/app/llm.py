@@ -1,7 +1,7 @@
 """LLM providers: the one place that knows how to talk to a model.
 
 The rest of the service only sees ReviewEvent objects, so we can swap
-Claude for a fake in tests (no API key, no cost) without touching the
+Claude for another provider or for the offline fake without changing the
 endpoint code.
 """
 
@@ -169,7 +169,7 @@ class FakeProvider:
             "## Issues\n"
             "No issues found by the fake reviewer.\n\n"
             "## Suggestions\n"
-            "Set LLM_PROVIDER=anthropic and ANTHROPIC_API_KEY to get a real review from Claude.\n"
+            "Configure the Claude or Gemini provider to get a live review.\n"
         )
         for word in review.split(" "):
             yield ReviewEvent("text", {"text": word + " "})

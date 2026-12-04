@@ -12,11 +12,13 @@ from fastapi.testclient import TestClient
 from app import main
 from app.auth import Identity
 from app.config import settings
-from app.ratelimit import check_rate_limit, count_request
+from app.ratelimit import LIMITS, check_rate_limit, count_request
 
 
 def fake_upstream(request: httpx2.Request) -> httpx2.Response:
     """Stands in for the services behind the gateway and echoes what it received."""
+    if request.url.path == "/users/entitlement":
+        return httpx2.Response(200, json={"plan": "free"})
     body = json.dumps(
         {
             "host": request.url.host,
@@ -60,6 +62,19 @@ def test_health(client):
     assert client.get("/health").json() == {"status": "ok"}
 
 
+def test_dashboard_and_static_assets_are_same_origin(client):
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "AI Code Reviewer" in r.text
+    assert "connect-src 'self'" in r.headers["content-security-policy"]
+    assert r.headers["cache-control"] == "no-store"
+    for asset, content_type in (("css", "text/css"), ("js", "text/javascript")):
+        response = client.get(f"/assets/dashboard.{asset}")
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith(content_type)
+        assert response.headers["x-content-type-options"] == "nosniff"
+
+
 def test_public_route_needs_no_token(client):
     r = client.post("/api/auth/login", json={})
     assert r.status_code == 200
@@ -89,6 +104,11 @@ def test_client_cannot_spoof_user_id(client):
         jwt.encode({"sub": "1", "plan": "pro"}, "x" * 40, algorithm="HS256"),  # forged
         jwt.encode({"sub": "1"}, settings.jwt_secret, algorithm="HS256"),  # no expiry
         token(plan="platinum"),  # unknown plan
+        token(plan=[]),
+        token(sub="not-an-id"),
+        token(sub="0"),
+        token(sub="2147483648"),
+        token(sub="92345678900"),
         jwt.encode(  # user id must be a string
             {"sub": 7, "exp": datetime.now(UTC) + timedelta(minutes=5)},
             settings.jwt_secret,
@@ -110,6 +130,47 @@ def test_rate_limit_per_plan(client, monkeypatch):
     t = token(sub="7")
     codes = [client.get("/api/users/me", headers=auth(t)).status_code for _ in range(4)]
     assert codes == [200, 200, 200, 429]
+
+
+@pytest.mark.parametrize(("token_plan", "current_plan"), [("free", "pro"), ("pro", "free")])
+def test_current_plan_overrides_stale_token(client, token_plan, current_plan):
+    def account(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/users/entitlement":
+            assert request.headers["x-user-id"] == "42"
+            assert "authorization" not in request.headers
+            return httpx2.Response(200, json={"plan": current_plan})
+        assert request.headers["x-user-plan"] == current_plan
+        assert "authorization" not in request.headers
+        return fake_upstream(request)
+
+    main.app.state.http = httpx2.AsyncClient(transport=httpx2.MockTransport(account))
+    r = client.get("/api/billing/status", headers=auth(token(plan=token_plan)))
+    assert r.status_code == 200
+    assert r.json()["path"] == "/billing/status"
+    assert r.headers["x-ratelimit-limit"] == str(LIMITS[current_plan])
+    assert r.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize(
+    ("upstream", "plan", "expected"), [(404, "free", 401), (503, "free", 503), (200, "bad", 503)]
+)
+def test_unverified_account_never_reaches_protected_route(client, upstream, plan, expected):
+    def bad_account(request: httpx2.Request) -> httpx2.Response:
+        assert request.url.path == "/users/entitlement"
+        return httpx2.Response(upstream, json={"plan": plan})
+
+    main.app.state.http = httpx2.AsyncClient(transport=httpx2.MockTransport(bad_account))
+    assert client.get("/api/billing/status", headers=auth(token())).status_code == expected
+
+
+def test_entitlement_connect_failure_returns_503(client):
+    main.app.state.http = httpx2.AsyncClient(transport=httpx2.MockTransport(unreachable))
+    assert client.get("/api/billing/status", headers=auth(token())).status_code == 503
+
+
+@pytest.mark.parametrize("path", ["status", "checkout", "portal", "webhook/extra"])
+def test_billing_routes_except_exact_webhook_require_authentication(client, path):
+    assert client.post(f"/api/billing/{path}").status_code == 401
 
 
 def test_unknown_route_404(client):
@@ -144,7 +205,15 @@ def test_reviews_route_to_agent_service(client, monkeypatch):
 
 def echo_headers(request: httpx2.Request) -> httpx2.Response:
     """An upstream that answers with the headers and body it received."""
-    names = ("x-hub-signature-256", "x-github-event", "x-user-id", "x-installation-id")
+    if request.url.path == "/users/entitlement":
+        return fake_upstream(request)
+    names = (
+        "x-hub-signature-256",
+        "x-github-event",
+        "x-user-id",
+        "x-installation-id",
+        "stripe-signature",
+    )
     body = {
         "host": request.url.host,
         "path": request.url.path,
@@ -171,6 +240,19 @@ def test_github_webhooks_are_public_and_arrive_unchanged(client, monkeypatch):
     assert echoed["body"] == '{"action":"opened"}'
     assert echoed["headers"]["x-hub-signature-256"] == "sha256=abc"
     assert echoed["headers"]["x-github-event"] == "pull_request"
+
+
+def test_stripe_webhook_forwards_exact_body_and_signature_without_bearer(client):
+    main.app.state.http = httpx2.AsyncClient(transport=httpx2.MockTransport(echo_headers))
+    signed = {"Stripe-Signature": "t=100,v1=example", "X-User-Id": "42"}
+    body = '{ "id": "evt_demo" }'
+    r = client.post("/api/billing/webhook", content=body, headers=signed)
+    assert r.status_code == 200
+    echoed = r.json()
+    assert echoed["path"] == "/billing/webhook"
+    assert echoed["body"] == body
+    assert echoed["headers"]["stripe-signature"] == "t=100,v1=example"
+    assert echoed["headers"]["x-user-id"] is None
 
 
 def test_clients_cannot_claim_to_be_a_github_installation(client):

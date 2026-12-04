@@ -15,9 +15,12 @@ from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from redis.asyncio import Redis
 from starlette.background import BackgroundTask
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .auth import Identity, authenticate
-from .config import ROUTES, settings
+from .config import ROUTES, WEBHOOKS, settings
+from .dashboard import router as dashboard_router
+from .entitlement import current_entitlement
 from .ratelimit import check_rate_limit
 
 # Headers that describe a single hop and must not be forwarded.
@@ -26,7 +29,9 @@ HOP_HEADERS: Final = frozenset(
 )
 # Identity headers only the gateway (or, for X-Installation-Id, the GitHub
 # worker inside our network) may set. Clients' copies are dropped.
-IDENTITY_HEADERS: Final = frozenset({"x-user-id", "x-user-plan", "x-installation-id"})
+IDENTITY_HEADERS: Final = frozenset(
+    {"authorization", "x-user-id", "x-user-plan", "x-installation-id"}
+)
 # Path segments that mean "this folder" and "the folder above".
 DOT_SEGMENTS: Final = frozenset({".", ".."})
 
@@ -46,7 +51,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await redis.aclose()
 
 
-app = FastAPI(title="API Gateway", lifespan=lifespan)
+app = FastAPI(
+    title="API Gateway",
+    lifespan=lifespan,
+    openapi_url="/openapi.json" if settings.gateway_docs_enabled else None,
+)
+allowed_hosts = [host.strip() for host in settings.gateway_allowed_hosts.split(",") if host.strip()]
+if allowed_hosts:
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts, www_redirect=False)
+app.include_router(dashboard_router)
 
 
 @app.get("/health")
@@ -62,7 +75,7 @@ def resolve(path: str) -> tuple[str, bool]:
     if any(segment in DOT_SEGMENTS for segment in path.split("/")):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid path")
     for prefix, (upstream, needs_auth) in ROUTES.items():
-        if path == prefix or path.startswith(prefix + "/"):
+        if path == prefix or (prefix not in WEBHOOKS and path.startswith(prefix + "/")):
             return upstream + path.removeprefix("/api"), needs_auth
     raise HTTPException(status.HTTP_404_NOT_FOUND, "No route")
 
@@ -101,10 +114,9 @@ def forward_headers(request: Request, identity: Identity | None) -> dict[str, st
 @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
 async def proxy(request: Request) -> StreamingResponse:
     target, needs_auth = resolve(request.url.path)
-    identity = authenticate(request) if needs_auth else None
-    rate_headers = await check_rate_limit(request.app.state.redis, identity) if identity else {}
-
     http: httpx2.AsyncClient = request.app.state.http
+    identity = await current_entitlement(http, authenticate(request)) if needs_auth else None
+    rate_headers = await check_rate_limit(request.app.state.redis, identity) if identity else {}
     upstream_request = http.build_request(
         request.method,
         target,
@@ -120,6 +132,7 @@ async def proxy(request: Request) -> StreamingResponse:
     # Stream the body through chunk by chunk, so AI reviews reach the
     # browser token by token instead of all at the end.
     response_headers = {k: v for k, v in upstream.headers.items() if k.lower() not in HOP_HEADERS}
+    response_headers["cache-control"] = "no-store"
     return StreamingResponse(
         upstream.aiter_raw(),
         status_code=upstream.status_code,

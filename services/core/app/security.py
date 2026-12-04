@@ -32,7 +32,7 @@ def create_access_token(user_id: int, plan: str) -> str:
     now = datetime.now(UTC)
     claims = {
         "sub": str(user_id),  # who the token is about
-        "plan": plan,  # lets the gateway rate-limit without a DB call
+        "plan": plan,  # snapshot for token consumers; the gateway checks the current plan
         "iat": now,
         "exp": now + timedelta(minutes=settings.jwt_ttl_minutes),
     }
