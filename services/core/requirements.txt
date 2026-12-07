@@ -1,7 +1,7 @@
-fastapi==0.163.1
+fastapi==0.165.0
 # FastAPI currently imports the deprecated _logs API exposed by 1.46.
 opentelemetry-api==1.45.3
-uvicorn[standard]==0.54.0
+uvicorn[standard]==0.55.0
 sqlalchemy==2.1.9
 psycopg2-binary==2.9.13
 pyjwt==2.15.1

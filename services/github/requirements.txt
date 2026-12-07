@@ -1,7 +1,7 @@
-fastapi==0.163.1
+fastapi==0.165.0
 # This FastAPI release imports the legacy logs API deprecated in 1.46.
 opentelemetry-api==1.45.3
-uvicorn[standard]==0.54.0
+uvicorn[standard]==0.55.0
 pydantic-settings==2.16.3
 httpx2==2.16.2
 sqlalchemy[asyncio]==2.1.9
