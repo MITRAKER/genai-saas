@@ -1,7 +1,7 @@
 from typing import Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -21,6 +21,16 @@ class Settings(BaseSettings):
     stripe_webhook_secret: str = Field(default="", repr=False)
     stripe_pro_price_id: str = ""
     billing_return_url: str = ""
+
+    @field_validator("database_url")
+    @classmethod
+    def use_psycopg2_driver(cls, value: str) -> str:
+        """Hosts such as Render hand out postgres:// or postgresql:// URLs.
+        SQLAlchemy needs the driver in the scheme, so name it."""
+        for prefix in ("postgres://", "postgresql://"):
+            if value.startswith(prefix):
+                return "postgresql+psycopg2://" + value.removeprefix(prefix)
+        return value
 
     @model_validator(mode="after")
     def validate_billing(self) -> Self:
