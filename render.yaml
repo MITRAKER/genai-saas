@@ -1,0 +1,126 @@
+# Render Blueprint: the production stack on Render (docs/deployment.md, "Deploy
+# on Render"). Only the gateway is public; the other services, Postgres and
+# Key Value are reachable only on Render's private network, as in Compose.
+#
+# Values marked `sync: false` are asked for when the Blueprint is first
+# applied. Leave GITHUB_APP_ID empty until the GitHub App exists: the worker
+# then waits instead of failing. The App's private key is a Render secret
+# file named github-app.pem on genai-github-worker (/etc/secrets/github-app.pem).
+
+envVarGroups:
+  - name: genai-shared
+    envVars:
+      # The gateway checks the tokens that core signs, so both need it.
+      - key: JWT_SECRET
+        generateValue: true
+
+services:
+  - type: web
+    name: genai-gateway
+    runtime: docker
+    plan: 0.5c-512mb
+    dockerfilePath: ./services/gateway/Dockerfile
+    dockerContext: ./services/gateway
+    buildFilter:
+      paths: ["services/gateway/**"]
+    healthCheckPath: /health
+    envVars:
+      - fromGroup: genai-shared
+      - key: PORT
+        value: "8000"
+      - key: GATEWAY_DOCS_ENABLED
+        value: "false"
+      - key: CORE_URL
+        fromService: { type: pserv, name: genai-core, property: hostport }
+      - key: AGENT_URL
+        fromService: { type: pserv, name: genai-agent, property: hostport }
+      - key: GITHUB_URL
+        fromService: { type: pserv, name: genai-github, property: hostport }
+      - key: REDIS_URL
+        fromService: { type: keyvalue, name: genai-redis, property: connectionString }
+
+  - type: pserv
+    name: genai-core
+    runtime: docker
+    plan: 0.5c-512mb
+    dockerfilePath: ./services/core/Dockerfile
+    dockerContext: ./services/core
+    buildFilter:
+      paths: ["services/core/**"]
+    envVars:
+      - fromGroup: genai-shared
+      - key: DATABASE_URL
+        fromDatabase: { name: genai-db, property: connectionString }
+      # Billing stays off until all four Stripe settings are set
+      # (docs/deployment.md); add them on the service's Environment page.
+
+  - type: pserv
+    name: genai-agent
+    runtime: docker
+    plan: 0.5c-512mb
+    dockerfilePath: ./services/agent/Dockerfile
+    dockerContext: ./services/agent
+    buildFilter:
+      paths: ["services/agent/**"]
+    envVars:
+      - key: LLM_PROVIDER
+        value: anthropic
+      - key: ANTHROPIC_API_KEY
+        sync: false
+
+  # One image, run twice: genai-github answers GitHub's webhooks (through the
+  # gateway) and queues jobs, genai-github-worker does the reviews.
+  - type: pserv
+    name: genai-github
+    runtime: docker
+    plan: 0.5c-512mb
+    dockerfilePath: ./services/github/Dockerfile
+    dockerContext: ./services/github
+    buildFilter:
+      paths: ["services/github/**"]
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase: { name: genai-db, property: connectionString }
+      # Paste this into the GitHub App's webhook secret.
+      - key: GITHUB_WEBHOOK_SECRET
+        generateValue: true
+      - key: GITHUB_ALLOWED_ACCOUNTS
+        value: MITRAKER
+
+  - type: worker
+    name: genai-github-worker
+    runtime: docker
+    plan: 0.5c-512mb
+    dockerfilePath: ./services/github/Dockerfile
+    dockerContext: ./services/github
+    dockerCommand: python -m app.worker
+    buildFilter:
+      paths: ["services/github/**"]
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase: { name: genai-db, property: connectionString }
+      - key: AGENT_URL
+        fromService: { type: pserv, name: genai-agent, property: hostport }
+      - key: GITHUB_APP_ID
+        sync: false
+      - key: GITHUB_PRIVATE_KEY_PATH
+        value: /etc/secrets/github-app.pem
+      - key: EMBEDDINGS_PROVIDER
+        value: local
+
+  # Rate-limit counters only, so the free plan and no persistence are enough.
+  - type: keyvalue
+    name: genai-redis
+    plan: free
+    maxmemoryPolicy: allkeys-lru
+    ipAllowList: []
+
+databases:
+  # Users, billing state, review jobs and the pgvector code index. The github
+  # service runs CREATE EXTENSION vector at startup.
+  - name: genai-db
+    plan: 0.1c-256mb
+    postgresMajorVersion: "16"
+    databaseName: genai_reviews
+    user: genai
+    ipAllowList: []

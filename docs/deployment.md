@@ -1,10 +1,41 @@
-# Single-host deployment
+# Deployment
+
+Two ways to run the production stack: [on Render](#deploy-on-render) from the
+Blueprint in [`render.yaml`](../render.yaml), or [on a single host](#single-host-deployment)
+with Docker Compose.
+
+## Deploy on Render
+
+`render.yaml` describes the same services as Compose: a public web service
+for the gateway, private services for core, the agent and the GitHub
+webhooks, a background worker, Postgres 16 (pgvector) and Key Value for the
+rate limits. Render gives private services a bare `host:port` and Postgres a
+`postgresql://` URL; the services add `http://` and the SQLAlchemy driver
+themselves.
+
+1. In the Render Dashboard, choose **New > Blueprint** and pick this
+   repository, or create the Blueprint with Render's API or MCP server.
+2. When asked, set `ANTHROPIC_API_KEY` on `genai-agent`. Leave
+   `GITHUB_APP_ID` on `genai-github-worker` empty for now. `JWT_SECRET` and
+   `GITHUB_WEBHOOK_SECRET` are generated.
+3. Once the gateway is live, check `https://<gateway>.onrender.com/health`,
+   then sign up and stream a review from the dashboard.
+4. To review pull requests, create the GitHub App with the webhook URL
+   `https://<gateway>.onrender.com/api/github/webhooks` and the generated
+   `GITHUB_WEBHOOK_SECRET` from `genai-github`. Add the App's private key to
+   `genai-github-worker` as the secret file `github-app.pem`, then set
+   `GITHUB_APP_ID`. The worker reads the key from `/etc/secrets/github-app.pem`.
+5. Billing stays off until the four Stripe settings are set on `genai-core`.
+
+Pushes to `main` redeploy only the services whose folder changed.
+
+## Single-host deployment
 
 Run the base Compose stack with [`docker-compose.production.yml`](../docker-compose.production.yml) on a Linux host with Docker Engine and Docker Compose v2. Start with at least 4 GiB of RAM. The gateway binds to IPv4 loopback. A reverse proxy on the same host terminates HTTPS and forwards to the gateway. PostgreSQL and Redis use separate internal Docker networks. The worker, agent, and core retain outbound access for their configured providers.
 
 Use a stable Compose project name so upgrades reuse the same PostgreSQL volume. The stack has one host and one PostgreSQL instance. Size the disk and review the CPU and memory limits against actual queue latency, index size, and concurrency.
 
-## Configure the stack
+### Configure the stack
 
 Keep the environment file outside the checkout with mode `0600`. Use distinct random values for the JWT secret, GitHub App webhook secret, and PostgreSQL password. `openssl rand -hex 32` produces a URL-safe value for each. The services connect using URLs built from the PostgreSQL settings, so use letters, digits, underscores, or hyphens in these three PostgreSQL fields.
 
@@ -41,7 +72,7 @@ Set `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRO_PRICE_ID`, and `BI
 
 Subscribe the endpoint to `checkout.session.completed` and `customer.subscription.created`, `.updated`, `.deleted`, `.paused`, and `.resumed`. Configure the Stripe customer portal before enabling the dashboard’s Manage billing action.
 
-## Start and verify
+### Start and verify
 
 From the checkout, define a command that always points to the same environment file and Compose project.
 
@@ -71,7 +102,7 @@ dcp logs --tail 30 github-worker
 
 Check that only the gateway has a published port and that it is bound to `127.0.0.1`. Confirm the worker reports startup, then verify a sign-in and a review using a test account and a synthetic repository. Exercise the same flows through HTTPS and confirm a review streams before it finishes. Compose waits for dependency health checks before starting the gateway. Its `/health` endpoint reports that the gateway is running. Confirm webhook processing separately and monitor worker error and retry logs, queue age, database disk usage, and gateway error rates.
 
-## Configure HTTPS and streaming
+### Configure HTTPS and streaming
 
 The following Nginx example assumes a certificate issued for the configured public hostname and an Nginx instance on the same host as Compose. Use the actual certificate paths and loopback port. Put `limit_req_zone` in the Nginx `http` context. Limit unauthenticated signup and login at the proxy by network source. If there is another proxy in front of Nginx, configure the real IP module only for the known proxy addresses before relying on per-IP limits.
 
@@ -113,7 +144,7 @@ server {
 
 Disabling response buffering allows review events to reach the browser as they arrive. Keep the proxy body limit aligned with `MAX_BODY_BYTES`. Forward the provider webhook bodies unchanged so the app can check their signatures. Validate your Nginx configuration with `nginx -t` before reloading. [Nginx proxy settings](https://nginx.org/en/docs/http/ngx_http_proxy_module.html)
 
-## Back up, restore, and roll back
+### Back up, restore, and roll back
 
 PostgreSQL’s named volume stores users, billing state, review jobs, and the code index. Redis holds transient rate-limit counters. Back up PostgreSQL on a schedule and before each deploy. Keep copies encrypted and off-host, and test how long a restore takes.
 

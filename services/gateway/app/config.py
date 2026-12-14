@@ -1,7 +1,7 @@
 from types import MappingProxyType
 from typing import Final, Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings
 
 
@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     max_body_bytes: int = Field(default=1_048_576, gt=0, le=10_485_760)
     # Connection pool size for each upstream client and for Redis.
     max_connections: int = Field(default=100, gt=0, le=1000)
+
+    @field_validator("core_url", "agent_url", "github_url")
+    @classmethod
+    def http_by_default(cls, value: str) -> str:
+        """A bare host:port (Render's private service address) means HTTP."""
+        return value if "://" in value else "http://" + value
 
 
 settings = Settings()

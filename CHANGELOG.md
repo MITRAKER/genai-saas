@@ -10,6 +10,17 @@ those notes under a new version heading (see CONTRIBUTING.md, "Releasing").
 
 ## [Unreleased]
 
+### Added
+
+- Render Blueprint (`render.yaml`) and a "Deploy on Render" section in
+  docs/deployment.md.
+
+### Changed
+
+- The services accept a bare `host:port` for upstream URLs (as `http://`) and
+  `postgres://` or `postgresql://` database URLs (with the right SQLAlchemy
+  driver added), as Render hands them out.
+
 ## [0.3.0] - 2026-12-14
 
 ### Added

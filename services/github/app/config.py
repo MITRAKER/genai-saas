@@ -55,6 +55,22 @@ class Settings(BaseSettings):
     context_max_snippets: int = Field(default=8, ge=0, le=20)
     context_max_chars: int = Field(default=40_000, gt=0, le=60_000)
 
+    @field_validator("database_url")
+    @classmethod
+    def use_psycopg_driver(cls, value: str) -> str:
+        """Hosts such as Render hand out postgres:// or postgresql:// URLs.
+        SQLAlchemy needs the async driver in the scheme, so name it."""
+        for prefix in ("postgres://", "postgresql://"):
+            if value.startswith(prefix):
+                return "postgresql+psycopg://" + value.removeprefix(prefix)
+        return value
+
+    @field_validator("agent_url")
+    @classmethod
+    def http_by_default(cls, value: str) -> str:
+        """A bare host:port (Render's private service address) means HTTP."""
+        return value if "://" in value else "http://" + value
+
     @field_validator("github_webhook_secret")
     @classmethod
     def strong_or_empty(cls, value: str) -> str:
