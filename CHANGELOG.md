@@ -23,6 +23,46 @@ those notes under a new version heading (see CONTRIBUTING.md, "Releasing").
 
 ## [0.3.0] - 2026-12-14
 
+### The story of this release
+
+This is the release where the code reviewer stopped being a demo and became a
+product. Until 0.2.0 you pasted a diff and watched a review stream back. In
+0.3.0 a GitHub organization installs the app, opens a pull request, and a
+review appears on it as a comment, with the related code the reviewer needed
+to see.
+
+**The hard part wasn't the model. It was everything around it.** GitHub waits
+10 seconds for a webhook answer and a review takes minutes, so the webhook now
+only writes the job down, and a worker does the slow part. I could have added
+RabbitMQ or SQS for that. I chose a table in the Postgres I already ran, with
+`FOR UPDATE SKIP LOCKED`, because it gave me durability, no double-billing on
+duplicate webhooks (a unique key per commit) and the history of every job,
+with no new system to secure and back up ([ADR 0004](docs/adr/0004-postgres-as-the-review-job-queue.md)).
+
+**A diff shows what changed, not what depends on it.** So the worker indexes
+each repository's code and hands the reviewer the most related pieces, such as
+the callers of a changed function. I put the vectors in Postgres with pgvector
+instead of a vector database like Pinecone or Qdrant: keeping one customer's
+code out of another customer's review is a `WHERE` clause that every query has
+and the tests check, and uninstalling the app deletes the code in one
+transaction ([ADR 0005](docs/adr/0005-pgvector-for-code-embeddings.md)).
+
+**I also raised the bar on how it is built.** Every pull request now passes
+lint, strict types, a 90% coverage gate, dependency and secret scanning,
+CodeQL, workflow linting, the NASA/JPL "Power of Ten" rules adapted to Python,
+and a full end-to-end run in which a fake GitHub receives a real review. Those
+checks earned their place before this release shipped: they found a path
+trick that slipped past the gateway's public route, a header written into logs
+unchecked, a rate-limit key that could lock a user out for good, and tokens
+accepted without an expiry. All are fixed, with tests, and listed below.
+
+**What it shows:** distributed design with a single gateway, durable job
+processing, vector search with tenant isolation, secure GitHub App
+integration, and a CI/CD pipeline that ships images with SBOMs, build
+provenance and release notes. Just as much, it shows the habits behind them:
+write each decision down with its alternatives, keep the infrastructure as
+small as the problem allows, and welcome the review that finds your bugs.
+
 ### Added
 
 - GitHub integration (`services/github`): a GitHub App reviews pull requests
